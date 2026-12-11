@@ -1,17 +1,18 @@
 """
 Build every figure and data file used by report/report.typ.
 
-Run from the repo root:
-    python report/make_figures.py                 # inference examples + error analysis + plots
-    python report/make_figures.py --plots-only    # re-draw plots from existing logs/JSON
+Run from the repo root, after the runs in scripts/reproduce.sh:
+    python -m report.make_figures                 # inference examples + error analysis + plots
+    python -m report.make_figures --plots-only    # re-draw plots from existing results
 
+Inputs: output/<run>/run.log (validation curves), output/<run>/test/metrics.json (evaluate.py),
+output/experiments/{cross_dataset,robustness}.json (experiments/) and the checkpoints.
 Outputs go to report/figures/: *.svg plots, line-image PNGs, metrics.json, examples.json.
 """
 import argparse
 import json
 import os
 import re
-import sys
 import unicodedata
 from collections import Counter
 
@@ -21,19 +22,13 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from PIL import Image
 
-sys.path.insert(0, os.getcwd())
-
 FIG = 'report/figures'
 NAVY, STEEL, ICE, GREY = '#1E2761', '#6E7A99', '#9DB4E6', '#B8B8C2'
 DS_COLORS = {'IAM': '#1E2761', 'READ': '#C0504D', 'LAM': '#4F8A5B'}
 
 PAPER = {'IAM': (4.7, 14.9), 'READ': (3.9, 16.5), 'LAM': (2.8, 7.4)}
 EXP = {'IAM': 'iam', 'READ': 'read', 'LAM': 'lam'}
-LISTS = {
-    'IAM': ('./data/iam/train.ln', './data/iam/lines/', './data/iam/test.ln', 80),
-    'READ': ('./data/read2016/train.ln', './data/read2016/lines/', './data/read2016/test.ln', 90),
-    'LAM': ('./data/LAM/train.ln', './data/LAM/lines/', './data/LAM/test.ln', 90),
-}
+TRAIN_LISTS = {'IAM': './data/iam/train.ln', 'READ': './data/read2016/train.ln', 'LAM': './data/LAM/train.ln'}
 FRACTIONS = [(25, 'lam_25pct'), (50, 'lam_50pct'), (75, 'lam_75pct'), (100, 'lam')]
 SEVERITY_KEYS = ['clean', 'blur', 'rotate', 'noise', 'thicken', 'thin', 'contrast', 'rotate_canvas']
 
@@ -45,15 +40,18 @@ plt.rcParams.update({'font.size': 9, 'axes.spines.top': False, 'axes.spines.righ
 # ---------------------------------------------------------------- log parsing
 
 def test_metrics(exp):
-    line = [l for l in open(f'output_{exp}_test.log') if 'Test.' in l][-1]
-    cer, wer = re.findall(r'CER : ([\d.]+).*WER : ([\d.]+)', line)[0]
-    return float(cer) * 100, float(wer) * 100
+    m = json.load(open(f'output/{exp}/test/metrics.json'))
+    return round(100 * m['cer'], 2), round(100 * m['wer'], 2)
 
 
 def val_curve(exp):
-    cers = [float(re.findall(r'CER : ([\d.]+)', l)[0]) * 100
-            for l in open(f'output/{exp}/run.log') if 'Val. loss' in l]
-    return [1000 * (i + 1) for i in range(len(cers))], cers
+    """Validation CER per evaluation. Older logs have no iteration field and evaluate every 1000 iterations."""
+    curve = {}
+    for l in open(f'output/{exp}/run.log'):
+        if 'Val.' in l and 'CER :' in l:
+            it = re.search(r'iter : (\d+)', l)
+            curve[int(it[1]) if it else 1000 * (len(curve) + 1)] = 100 * float(re.search(r'CER : ([\d.]+)', l)[1])
+    return list(curve), list(curve.values())
 
 
 def best_val(exp):
@@ -61,13 +59,8 @@ def best_val(exp):
 
 
 def cross_results():
-    path = 'output_cross_eval_check.log'
-    rows = {}
-    for l in open(path):
-        m = re.match(r'(\w+)\s+(\w+)\s+([\d.]+)%\s+([\d.]+)%\s+([\d.]+)%', l)
-        if m:
-            rows[(m[1], m[2])] = dict(cer=float(m[3]), wer=float(m[4]), oov=float(m[5]))
-    return rows
+    return {(r['source'], r['target']): {k: round(100 * r[k], 2) for k in ('cer', 'wer', 'oov')}
+            for r in json.load(open('output/experiments/cross_dataset.json'))}
 
 
 # ---------------------------------------------------------------- plots
@@ -161,7 +154,7 @@ def plot_robustness(metrics):
     rob = metrics.get('robustness')
     complete = rob and all(c in rob.get(ds, {}) for ds in ['IAM', 'READ', 'LAM'] for c in SEVERITY_KEYS)
     if not complete:
-        print('robustness_results.json not found, skipping robustness plot')
+        print('output/experiments/robustness.json incomplete, skipping robustness plot')
         return
     panels = [('blur', 'Gaussian blur σ', False), ('rotate', 'rotation ° (line bounding box)', False),
               ('noise', 'Gaussian noise σ', False), ('thicken', 'stroke thickening (kernel px)', True),
@@ -191,41 +184,32 @@ def plot_robustness(metrics):
 
 # ---------------------------------------------------------------- inference helpers
 
-def load(exp, train_ln, data_path, nb_cls):
-    import torch
-    from collections import OrderedDict
-    from data import dataset
-    from model import HTR_VT
-    from utils import utils
-    train_dataset = dataset.myLoadDS(train_ln, data_path, [512, 64])
-    model = HTR_VT.create_model(nb_cls=nb_cls, img_size=[64, 512])
-    ckpt = torch.load(f'./output/{exp}/best_CER.pth', map_location='cpu')
-    sd = OrderedDict((k.replace('module.', ''), v) for k, v in ckpt['state_dict_ema'].items())
-    model.load_state_dict(sd, strict=True)
-    return model.cuda().eval(), utils.CTCLabelConverter(train_dataset.ralph.values())
+def load(exp, charset):
+    from htr_vt.inference import load_checkpoint
+    model, codec, _ = load_checkpoint(f'./output/{exp}/best_CER.pth', charset)
+    return model, codec
 
 
-def predict_arrays(model, converter, arrays, bs=32):
+def predict_arrays(model, codec, arrays, bs=32):
     import torch
-    from robustness_eval import decode
+    device = next(model.parameters()).device
     out = []
     with torch.no_grad():
         for i in range(0, len(arrays), bs):
             batch = torch.stack([torch.from_numpy(a).unsqueeze(0) for a in arrays[i:i + bs]]).float()
-            out.extend(decode(model, converter, batch))
+            out.extend(codec.decode(model(batch.to(device))))
     return out
 
 
 def load_arrays(fns):
-    from robustness_eval import preprocess
-    return [preprocess(Image.open(f).convert('L')) for f in fns]
+    from htr_vt.data import load_line_image
+    return [load_line_image(f) for f in fns]
 
 
 def test_set(ds):
-    from data import dataset
-    _, dp, test_ln, _ = LISTS[ds]
-    t = dataset.myLoadDS(test_ln, dp, [512, 64])
-    return t.fns, t.tlbls
+    from htr_vt.data import read_label, split_files
+    fns = split_files(ds, 'test')
+    return fns, [read_label(f) for f in fns]
 
 
 def align(gt, pred):
@@ -331,14 +315,14 @@ def pick_line(cands, gts, lo=None, hi=None):
 
 def run_inference_sections():
     import torch
-    import robustness_eval as R
     import editdistance
+    from experiments import robustness as R
 
     examples = {'qualitative': {}, 'cross': {}, 'corruption': [], 'reduced': None}
     analysis = {}
-    models = {ds: load(EXP[ds], *LISTS[ds][:2], LISTS[ds][3]) for ds in LISTS}
+    models = {ds: load(EXP[ds], ds) for ds in EXP}
     data = {}
-    for ds in LISTS:
+    for ds in EXP:
         fns, gts = test_set(ds)
         arrays = load_arrays(fns)
         preds = predict_arrays(*models[ds], arrays)
@@ -366,12 +350,12 @@ def run_inference_sections():
         examples['qualitative'][ds] = rows
 
     # cross-dataset: one line per target, transcribed by all three models
-    for tgt in LISTS:
+    for tgt in EXP:
         fns, gts, arrays, preds = data[tgt]
         ok = [i for i in range(len(gts)) if preds[i] == gts[i]]
         i = pick_line(ok, gts)
         rows = []
-        for src in LISTS:
+        for src in EXP:
             p = predict_arrays(*models[src], [arrays[i]])[0]
             r = annotate(gts[i], p)
             r['source'] = src
@@ -386,15 +370,12 @@ def run_inference_sections():
             ('rotate', 5), ('rotate', 10), ('rotate_canvas', 10), ('thicken', 3), ('thin', 3),
             ('contrast', 0.2)]
     for corr, sev in plan:
-        stage, fn = R.CORRUPTIONS[corr]
         torch.manual_seed(0)
-        ds = R.CorruptedLines([fns[i]], [gts[i]], stage, fn, sev)
-        x, _ = ds[0]
-        x = x.unsqueeze(0)
-        if stage == 'tensor':
-            x = fn(x, sev)
+        x, _ = R.CorruptedLines([fns[i]], [gts[i]], corr, sev)[0]
+        x = R.corrupt_batch(x.unsqueeze(0), corr, sev)
         with torch.no_grad():
-            p = R.decode(models['IAM'][0], models['IAM'][1], x)[0]
+            model, codec = models['IAM']
+            p = codec.decode(model(x.to(next(model.parameters()).device)))[0]
         arr = (x[0, 0].numpy() * 255).clip(0, 255).astype(np.uint8)
         r = annotate(gts[i], p)
         r.update(corruption=corr, severity=sev,
@@ -407,8 +388,7 @@ def run_inference_sections():
     fns, gts, arrays, _ = data['LAM']
     frac_preds = {}
     for pct, exp in FRACTIONS:
-        train_ln = './data/LAM/train.ln' if pct == 100 else f'./data/LAM/train_{pct}pct.ln'
-        m, c = load(exp, train_ln, './data/LAM/lines/', 90)
+        m, c = load(exp, 'LAM')
         frac_preds[pct] = predict_arrays(m, c, arrays)
         del m
         torch.cuda.empty_cache()
@@ -438,7 +418,7 @@ def run_inference_sections():
 
     rng = np.random.default_rng(0)
     boot = {'main': {}, 'reduced': {}, 'reduced_diff': []}
-    for ds in LISTS:
+    for ds in EXP:
         _, g, _, p = data[ds]
         e, n = edits(p, g)
         idx = rng.integers(0, len(e), (2000, len(e)))
@@ -469,8 +449,8 @@ def collect_metrics():
     for ds in ['IAM', 'READ', 'LAM']:
         cer, wer = test_metrics(EXP[ds])
         metrics['main'][ds] = dict(cer=cer, wer=wer, paper_cer=PAPER[ds][0], paper_wer=PAPER[ds][1],
-                                   best_val_cer=best_val(EXP[ds]), n_train=lines(LISTS[ds][0]),
-                                   epochs=100000 * 32 / lines(LISTS[ds][0]))
+                                   best_val_cer=best_val(EXP[ds]), n_train=lines(TRAIN_LISTS[ds]),
+                                   epochs=100000 * 32 / lines(TRAIN_LISTS[ds]))
     for pct, exp in FRACTIONS:
         cer, wer = test_metrics(exp)
         ln = './data/LAM/train.ln' if pct == 100 else f'./data/LAM/train_{pct}pct.ln'
@@ -485,8 +465,8 @@ def collect_metrics():
                 metrics['cross'][s][t] = dict(cer=metrics['main'][s]['cer'], wer=metrics['main'][s]['wer'], oov=0.0)
             else:
                 metrics['cross'][s][t] = cross[(s, t)]
-    if os.path.exists('robustness_results.json'):
-        for r in json.load(open('robustness_results.json')):
+    if os.path.exists('output/experiments/robustness.json'):
+        for r in json.load(open('output/experiments/robustness.json')):
             d = metrics['robustness'].setdefault(r['dataset'], {}).setdefault(r['corruption'], {})
             d[str(r['severity'])] = dict(cer=100 * r['cer'], wer=100 * r['wer'])
     json.dump(metrics, open(f'{FIG}/metrics.json', 'w'), indent=1)

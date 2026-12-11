@@ -2,6 +2,8 @@
 
 Author: Mahadi Hassan Munna · Date: 2026-10-04 (robustness section updated 2026-10-14)
 
+> This is the original session log. Script names such as `test.py`, `cross_eval.py`, `robustness_eval.py` and `run_queue.sh` refer to the repository before it was restructured (2026-12). Their replacements are listed in the [README](../README.md) and in [RESULTS.md](RESULTS.md#4-reproducibility).
+
 This report summarizes all work completed in this project session: reproducing the paper ["HTR-VT: Handwritten Text Recognition with Vision Transformer"](https://arxiv.org/pdf/2409.08573) (Li et al., Pattern Recognition 2025) on local hardware, three original extended experiments beyond the paper, and a presentation deck built from the results. The headline technical results (tables, methods) also live in `RESULTS.md`; this report additionally covers environment setup, troubleshooting, engineering decisions, and remaining open items that `RESULTS.md` doesn't track.
 
 ---

@@ -192,7 +192,7 @@ def pkl2txt(dataset_name):
             for k, v in a['ground_truth'][i].items():
                 head = k.split('.')[0]
                 text = v['text'].replace('¬', '')
-                with open(f'./read2016/lines/{head}.txt', 'a') as t: t.write(text)
+                with open(f'./{dataset_name}/lines/{head}.txt', 'a') as t: t.write(text)
 
 
 def move_files_and_delete_folders(parent_folder):
@@ -228,13 +228,15 @@ def move_files_and_delete_folders(parent_folder):
 
 
 if __name__ == "__main__":
-
-    format_READ2016_line()
-    pkl2txt('read2016')
-    move_files_and_delete_folders("./read2016/lines")
-
-    #format_IAM_line()
-    #pkl2txt('iam')
-    #move_files_and_delete_folders("./iam/lines")
-
-    # format_LAM_line()
+    # Converts the raw IAM / READ2016 archives in data/<name>/ into data/<name>/lines/*.{png,jpeg,txt}.
+    #   python scripts/format_datasets.py read2016      (needs data/read2016/{Test-ICFHR-2016,Train-And-Val-ICFHR-2016}.tgz)
+    #   python scripts/format_datasets.py iam           (needs data/iam/lines.tgz and the IAM xml files)
+    import sys
+    formatters = {"read2016": format_READ2016_line, "iam": format_IAM_line}
+    if len(sys.argv) != 2 or sys.argv[1] not in formatters:
+        sys.exit(f"usage: python scripts/format_datasets.py {{{','.join(formatters)}}}")
+    name = sys.argv[1]
+    os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data"))
+    formatters[name]()
+    pkl2txt(name)
+    move_files_and_delete_folders(f"./{name}/lines")

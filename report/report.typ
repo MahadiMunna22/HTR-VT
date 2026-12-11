@@ -1,5 +1,5 @@
 // HTR-VT reproduction and stress-test report.
-// Build: python report/make_figures.py && typst compile report/report.typ
+// Build: python -m report.make_figures && typst compile report/report.typ
 
 #let M = json("figures/metrics.json")
 #let E = json("figures/examples.json")
@@ -417,7 +417,7 @@ Before writing this report, every experiment was re-checked against its code, it
     [Robustness: blur], [The first version used a fixed 5-pixel kernel. For σ = 2 and 3 this truncates the Gaussian to nearly the same box filter, so the labelled severities were overstated and the damage understated (IAM σ = 1/2/3: #V1.iam_blur.values().map(v => fmt(v.v1_cer)).join(" / ")% with the old kernel versus #V1.iam_blur.values().map(v => fmt(v.v2_cer)).join(" / ")% corrected; both reproduced by `report/audit_v1_checks.py`). Kernel is now 2⌈3σ⌉+1.], fixed,
     [Robustness: rotation], [The first version rotated the padded 64 × 512 canvas, which cuts off the line ends: at 10°, #pc(V1.canvas_rotation_ink_lost_pct.at("10"), d: 1) of the ink pixels of the IAM test set left the image (#pc(V1.canvas_rotation_ink_lost_pct.at("5"), d: 1) at 5°), so part of the "error" was deleted text. Now the raw line is rotated with an expanded bounding box. The old variant is kept as `rotate_canvas` to quantify the artifact.], fixed,
     [Robustness: H3 design], [Blur, rotation and contrast alone could not test H3: no corruption in the set was genuinely covered by training. Stroke thickening/thinning (the training's own erosion/dilation) and pixel noise were added.], fixed,
-    [Inherited code quirks], [Left unchanged to stay faithful to the authors' code: the training loop runs 99,999 rather than 100,000 iterations; the `--blur` options in `utils/option.py` are never used; the label converter special-cases an 87-character alphabet (READ2016) so that `[` and `]` can never be output; the paper lists elastic distortion among the augmentations, but the released code defines it and never applies it; hue and saturation jitter do nothing on greyscale images, and brightness/contrast jitter are largely cancelled by the input standardization.], note,
+    [Inherited code quirks], [Left unchanged to stay faithful to the authors' code: the training loop runs 99,999 rather than 100,000 iterations; the `--blur` options in `utils/option.py` are never used; the label converter special-cases an 87-character alphabet (READ2016) so that `[` and `]` can never be output; the paper lists elastic distortion among the augmentations, but the released code defines it and never applies it; hue and saturation jitter do nothing on greyscale images, and brightness/contrast jitter are largely cancelled by the input standardization. The later restructured code removes the unused options and dead augmentation code, runs exactly the requested number of iterations, and replaces the alphabet special case with an equivalent general rule; it reproduces every test prediction of the released models.], note,
     table.hline(),
   ),
   caption: [Audit of the experiments.],
@@ -454,7 +454,7 @@ The image judges also exposed how much LAM's annotation convention costs: struck
 
 = Reproducibility
 
-All code is in the repository. `run_queue.sh` trains and tests the three main models; `run_reduced_data_queue.sh` the reduced-data models (subset lists in `data/LAM/train_{25,50,75}pct.ln`); `cross_eval.py` and `robustness_eval.py` run the two inference-only studies; `view_test_results.py` and `predict.py` show transcriptions for test-set or arbitrary line images; `report/make_figures.py` regenerates every figure, table value and example in this report from the logs and checkpoints, and `report/audit_v1_checks.py` reproduces the numbers quoted for the flawed first robustness version, followed by `typst compile report/report.typ`.
+All code is in the repository, and `scripts/reproduce.sh` runs every step below. `scripts/train.sh` trains and tests one model with the settings used here (`train.py`, then `evaluate.py`), for the three main models and the reduced-data models (subset lists in `data/LAM/train_{25,50,75}pct.ln`). `experiments/cross_dataset.py` and `experiments/robustness.py` run the two inference-only studies. `evaluate.py --html` and `predict.py` show transcriptions for test-set or arbitrary line images. `report/make_figures.py` regenerates every figure, table value and example in this report from the logs and checkpoints, and `report/audit_v1_checks.py` reproduces the numbers quoted for the flawed first robustness version. Finally, `typst compile report/report.typ` builds this document.
 
 = References
 

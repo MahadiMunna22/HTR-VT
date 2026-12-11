@@ -1,6 +1,15 @@
-data/iam/lines/
-data/LAM/lines/
-data/read2016/lines/
+# datasets (only split lists and charsets are tracked)
+data/*/lines/
+
+# training runs, evaluations and logs
 output/
-__pycache__/
+results/
 *.log
+
+# Python
+__pycache__/
+*.pyc
+
+# editors and local tools
+.claude/settings.local.json
+.~lock.*#
